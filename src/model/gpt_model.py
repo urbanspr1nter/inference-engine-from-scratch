@@ -10,7 +10,9 @@ N_LAYERS = 12
 
 
 class GPTModel:
-    def __init__(self, header: dict, tensor_map: dict[str, memoryview]):
+    def __init__(
+        self, header: dict, tensor_map: dict[str, memoryview], use_flash_attention=False
+    ):
         self._header = header
         self._tensor_map = tensor_map
 
@@ -21,7 +23,8 @@ class GPTModel:
         self._positional_embedding = PositionalEmbedding(self._wpe_weight)
 
         self._blocks = [
-            Block(i, N_HEADS, self._header, self._tensor_map) for i in range(N_LAYERS)
+            Block(i, N_HEADS, self._header, self._tensor_map, use_flash_attention)
+            for i in range(N_LAYERS)
         ]
 
         self._layer_norm_final = LayerNorm(

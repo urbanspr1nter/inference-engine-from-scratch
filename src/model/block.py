@@ -7,7 +7,12 @@ from model.attention import Attention
 
 class Block:
     def __init__(
-        self, i: int, n_heads: int, header: dict, tensor_map: dict[str, memoryview]
+        self,
+        i: int,
+        n_heads: int,
+        header: dict,
+        tensor_map: dict[str, memoryview],
+        use_flash_attention=False,
     ):
         self._header = header
         self._tensor_map = tensor_map
@@ -53,6 +58,7 @@ class Block:
             ),
             as_np_buffer(f"{prefix}.attn.c_proj.bias", self._header, self._tensor_map),
             n_heads,
+            use_flash_attention,
         )
 
     def forward(self, x: np.ndarray):

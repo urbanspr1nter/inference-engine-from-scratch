@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>document.documentElement.className="js";</script>
+<title>Flash Attention, visualized — from matrices to the tiles</title>
+<style>
+:root{
+  --bg:#0a0d16; --panel:#121826; --panel2:#0e1420; --ink:#e6edf7; --muted:#8b98ad;
+  --cyan:#38bdf8; --violet:#a78bfa; --amber:#fbbf24; --green:#34d399; --red:#f87171;
+  --border:rgba(255,255,255,.09);
+  --mono:ui-monospace,"Cascadia Code","JetBrains Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:16px/1.65 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  background-image:radial-gradient(900px 500px at 85% -5%,rgba(167,139,250,.10),transparent),
+                   radial-gradient(800px 500px at -10% 20%,rgba(56,189,248,.08),transparent);}
+nav{position:sticky;top:0;z-index:50;display:flex;gap:4px;flex-wrap:wrap;align-items:center;
+  padding:10px 18px;background:rgba(10,13,22,.8);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+nav .logo{font-weight:800;margin-right:10px;background:linear-gradient(90deg,var(--cyan),var(--violet),var(--amber));
+  -webkit-background-clip:text;background-clip:text;color:transparent;letter-spacing:.3px}
+nav a{color:var(--muted);text-decoration:none;font-size:13px;padding:5px 9px;border-radius:8px}
+nav a:hover{color:var(--ink);background:rgba(255,255,255,.06)}
+main{max-width:1080px;margin:0 auto;padding:0 20px 120px}
+section{padding:64px 0 30px;border-bottom:1px solid var(--border)}
+.hero{padding:90px 0 50px;text-align:center;border-bottom:1px solid var(--border)}
+h1{font-size:clamp(30px,5vw,52px);line-height:1.15;margin:0 0 14px;font-weight:800;
+  background:linear-gradient(92deg,#7dd3fc 0%,#a78bfa 55%,#fbbf24 100%);
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p{color:var(--muted);max-width:640px;margin:0 auto 26px;font-size:18px}
+h2{font-size:clamp(22px,3.4vw,32px);margin:0 0 6px;font-weight:800}
+h2 .no{display:inline-block;width:44px;height:44px;line-height:44px;text-align:center;border-radius:12px;
+  margin-right:12px;font-size:19px;background:linear-gradient(135deg,rgba(56,189,248,.2),rgba(167,139,250,.2));
+  border:1px solid var(--border)}
+.lede{color:var(--muted);max-width:760px;margin:0 0 26px}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:20px;margin:16px 0}
+.panel h3{margin:0 0 8px;font-size:17px}
+.note{color:var(--muted);font-size:14px}
+.btn{display:inline-block;border:1px solid var(--border);background:linear-gradient(180deg,#1a2336,#141c2c);
+  color:var(--ink);padding:8px 14px;border-radius:10px;font-size:14px;cursor:pointer;font-family:inherit}
+.btn:hover{border-color:rgba(255,255,255,.25);transform:translateY(-1px)}
+.btn.primary{background:linear-gradient(135deg,#0ea5e9,#8b5cf6);border:none;font-weight:700}
+.btn.ghost{background:transparent}
+select,.num-in{background:var(--panel2);color:var(--ink);border:1px solid var(--border);border-radius:8px;padding:6px 8px;font-family:var(--mono)}
+.tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.6px;padding:2px 8px;border-radius:99px;
+  border:1px solid var(--border);color:var(--muted);margin-right:6px;text-transform:uppercase}
+.tag.load{color:var(--muted)} .tag.compute{color:var(--cyan)} .tag.max{color:var(--amber)}
+.tag.rescale{color:var(--red)} .tag.sum{color:var(--violet)} .tag.pile{color:var(--cyan)}
+.tag.finalize{color:var(--green)} .tag.skip{color:#64748b} .tag.done{color:var(--green)}
+.grid-cells{display:grid;gap:5px}
+.cell{font-family:var(--mono);font-size:12.5px;text-align:center;padding:7px 4px;border-radius:7px;
+  background:var(--panel2);border:1px solid var(--border);transition:background .25s,color .25s,box-shadow .25s,opacity .25s;
+  min-width:34px;white-space:nowrap}
+.cell.dim{opacity:.28}
+.cell.hl{box-shadow:0 0 0 2px var(--cyan),0 0 18px rgba(56,189,248,.35)}
+.cell.hlv{box-shadow:0 0 0 2px var(--violet),0 0 18px rgba(167,139,250,.35)}
+.cell.hla{box-shadow:0 0 0 2px var(--amber),0 0 18px rgba(251,191,36,.3)}
+.cell.x{color:var(--red);opacity:.5}
+.cell.ok{box-shadow:0 0 0 2px var(--green),0 0 16px rgba(52,211,153,.3)}
+@keyframes pulse{0%{filter:brightness(1.9)}100%{filter:brightness(1)}}
+.cell.pulse{animation:pulse .7s ease-out}
+.rowlab{font-family:var(--mono);font-size:11.5px;color:var(--muted);display:flex;align-items:center;justify-content:flex-end;padding-right:6px;min-width:26px}
+.colhead{font-family:var(--mono);font-size:11.5px;color:var(--muted);text-align:center}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--panel2);border:1px solid var(--border);
+  padding:4px 11px;border-radius:99px;font-family:var(--mono);font-size:13px;cursor:pointer;transition:all .2s}
+.chip:hover{border-color:var(--cyan)}
+.chip.on{background:linear-gradient(135deg,rgba(56,189,248,.25),rgba(139,92,246,.25));border-color:var(--cyan);font-weight:700}
+.bar-out{height:9px;background:#0b1120;border-radius:6px;overflow:hidden;flex:1;border:1px solid var(--border)}
+.bar-in{height:100%;border-radius:6px;transition:width .35s ease,background .35s}
+.eq{font-family:var(--mono);font-size:13.5px;background:var(--panel2);border:1px solid var(--border);
+  border-radius:10px;padding:10px 14px;color:var(--ink);overflow-x:auto}
+kbd{font-family:var(--mono);font-size:12px;background:var(--panel2);border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;padding:1px 6px}
+.badge{display:inline-block;font-family:var(--mono);font-size:11.5px;padding:2px 7px;border-radius:6px;
+  background:rgba(251,191,36,.15);color:var(--amber);border:1px solid rgba(251,191,36,.35)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px}
+@media(max-width:860px){.grid2,.grid3{grid-template-columns:1fr}}
+@keyframes fadeup{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.reveal{animation:fadeup .7s ease both}
+.desk-demo{display:flex;gap:18px;align-items:stretch;justify-content:space-between;flex-wrap:wrap}
+.memory-box{flex:1;min-width:240px;border-radius:14px;padding:16px;border:1px solid var(--border);position:relative;overflow:hidden}
+.memory-box h4{margin:0 0 4px;font-size:14px}
+.memory-box .sub{font-size:12.5px;color:var(--muted)}
+.scratch{background:linear-gradient(160deg,rgba(56,189,248,.13),rgba(56,189,248,.03))}
+.ram{background:linear-gradient(160deg,rgba(251,191,36,.10),rgba(251,191,36,.02))}
+.shuttle{display:flex;align-items:center;justify-content:center;min-width:120px}
+@keyframes shuttle{0%{transform:translateX(-26px);opacity:.3}50%{opacity:1}100%{transform:translateX(26px);opacity:.3}}
+.shuttle .s{width:46px;height:14px;border-radius:4px;background:linear-gradient(90deg,var(--cyan),var(--violet));animation:shuttle 1.6s infinite ease-in-out}
+#matmul-formula{min-height:32px}
+.term{display:inline-block;background:var(--panel2);border:1px solid var(--border);border-radius:7px;padding:2px 7px;margin:2px;font-family:var(--mono);font-size:13px}
+#stepper-wrap{display:grid;grid-template-columns:250px 1fr 250px;gap:14px}
+@media(max-width:960px){#stepper-wrap{grid-template-columns:1fr}}
+.band{font-family:var(--mono);font-size:12px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);
+  margin:4px 0;background:var(--panel2);transition:all .25s;opacity:.45}
+.band.active{opacity:1;border-color:var(--cyan);box-shadow:0 0 14px rgba(56,189,248,.25)}
+.band.active-k{opacity:1;border-color:var(--violet);box-shadow:0 0 14px rgba(167,139,250,.25)}
+.band.done{opacity:.9;border-color:rgba(52,211,153,.5)}
+#notepad{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12.5px}
+#notepad th{color:var(--muted);font-weight:600;text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);font-size:11px;letter-spacing:.5px;text-transform:uppercase}
+#notepad td{padding:5px 8px;border-bottom:1px solid rgba(255,255,255,.045)}
+#notepad tr.qrow td{background:rgba(56,189,248,.06)}
+#notepad tr.fin td{background:rgba(52,211,153,.07)}
+.obar{display:inline-block;height:10px;border-radius:3px;background:var(--cyan);margin-right:3px;vertical-align:middle;transition:width .3s;opacity:.85}
+.obar.neg{background:#155e75}
+#st-tile{min-height:112px;align-content:start}
+.cell.tlab{background:none!important;padding:2px 1px;font-size:10.5px;color:var(--muted);display:flex;align-items:center;justify-content:center}
+.cell.tlab.qh{color:var(--cyan)} .cell.tlab.kh{color:var(--violet)}
+#step-text{min-height:66px;font-size:14.5px}
+.progress{height:6px;background:#0b1120;border-radius:4px;overflow:hidden;margin:10px 0}
+.progress>div{height:100%;background:linear-gradient(90deg,var(--cyan),var(--violet));transition:width .3s;border-radius:4px}
+canvas{image-rendering:pixelated;border-radius:12px;border:1px solid var(--border);background:#060910;display:block}
+.card-score{font-family:var(--mono);text-align:center;padding:10px 4px;border-radius:9px;border:1px solid var(--border);background:var(--panel2);transition:all .3s;position:relative}
+.card-score.in-tile{border-color:var(--amber);background:rgba(251,191,36,.08)}
+.card-score .w{display:block;height:4px;border-radius:2px;background:var(--violet);margin-top:6px;transition:width .3s;max-width:80%;margin-left:auto;margin-right:auto}
+.big-num{font-size:34px;font-weight:800;font-family:var(--mono)}
+.ok-mark{color:var(--green);font-weight:800}
+.warn{color:var(--amber)}
+table.map{width:100%;border-collapse:collapse;font-size:14px}
+table.map td{padding:9px 10px;border-bottom:1px solid rgba(255,255,255,.05);vertical-align:top}
+table.map td:first-child{font-family:var(--mono);font-size:12.5px;color:var(--cyan);white-space:nowrap}
+footer{text-align:center;color:var(--muted);padding:50px 0;font-size:14px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);margin-top:8px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+code{font-family:var(--mono);font-size:.92em;background:var(--panel2);border:1px solid var(--border);padding:1px 6px;border-radius:6px}
+</style>
+</head>
+<body>
+
+<nav>
+  <span class="logo">flash·attn viz</span>
+  <a href="#desk">The desk</a>
+  <a href="#matrices">Matrix 101</a>
+  <a href="#attention">Attention</a>
+  <a href="#problem">The problem</a>
+  <a href="#trick">The trick</a>
+  <a href="#stepper">⚡ Stepper</a>
+  <a href="#why">Why it wins</a>
+  <a href="#cheat">Cheat sheet</a>
+</nav>
+
+<div class="hero">
+  <h1>Flash Attention,<br>seen not derived</h1>
+  <p>An interactive walk from “what even is a matrix” to the exact tile-by-tile algorithm —
+     the same math as your GPT-2 attention (shrunk so it fits on screen), computed live in your browser.</p>
+  <span class="btn primary" onclick="location.href='#matrices'">Start from matrices ↓</span>
+  &nbsp; <span class="btn ghost" onclick="location.href='#stepper'">⚡ I just want the stepper</span>
+</div>
+
+<main>
+
+<!-- ============ 0 THE DESK ============ -->
+<section id="desk" class="reveal">
+  <h2><span class="no">0</span>First: the computer has two memories</h2>
+  <p class="lede">Every performance trick in this story comes from one hardware fact: the chip you compute on
+  has a <b>tiny fast memory</b> and a <b>huge slow memory</b>. Multiplying numbers is cheap.
+  <i>Walking numbers between the two memories is expensive.</i></p>
+  <div class="panel">
+    <div class="desk-demo">
+      <div class="memory-box scratch">
+        <h4>⚡ The desk <span class="note">(scratchpad / SRAM)</span></h4>
+        <div class="sub">~100–200 KB per SM · instant to use · holds at most ~50,000 float32 numbers.<br>
+        The only place math actually happens.</div>
+      </div>
+      <div class="shuttle"><div class="s"></div></div>
+      <div class="memory-box ram">
+        <h4>🗄️ The filing cabinet <span class="note">(RAM / HBM)</span></h4>
+        <div class="sub">gigabytes · hundreds of times slower to <i>reach</i> (latency) · this is where big tensors live between operations.<br>
+        Every trip costs real time.</div>
+      </div>
+    </div>
+    <p class="note" style="margin-bottom:0">Numpy on your laptop fakes this with CPU caches; on a GPU the gap is brutal —
+    and it’s <b>why attention is slow</b>. Not the multiplications. The trips.</p>
+  </div>
+</section>
+
+<!-- ============ 1 MATRIX 101 ============ -->
+<section id="matrices" class="reveal">
+  <h2><span class="no">1</span>Matrix 101 — the only math you need</h2>
+  <p class="lede">A matrix is a spreadsheet of numbers. In attention: <b>one row per token</b>, <b>one column per feature</b>.
+  That’s the whole “I can’t visualize tensors” thing — a tensor here is just a table you can draw.</p>
+
+  <div class="grid2">
+    <div class="panel">
+      <h3>Anatomy of your Q matrix</h3>
+      <p class="note">This is <code>q_h[head]</code> from your <code>attention.py</code>: 8 tokens × 4 features (we shrink <code>d_head=64</code> to 4 so it fits on screen).</p>
+      <div id="anatomy"></div>
+      <p class="note">Row 2 = <b>everything about the token “sat”</b>. Column 1 = one feature across all tokens.
+      Matrix multiplication never invents numbers — every output cell is <b>one row mashed into one column</b>.</p>
+    </div>
+    <div class="panel">
+      <h3>Row ⋅ column = one number (“dot product”)</h3>
+      <p class="note">Multiply pairs, add them up. Click <b>mash two</b>:</p>
+      <div id="dot-play"></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h3>Matrix multiply = that mash, repeated for every cell</h3>
+    <p class="note"><b>Click any orange-outline cell in the result</b> (or press play). The rule never changes:
+    <i>row of the left matrix</i> × <i>column of the right matrix</i>. This is literally line 45 of your code: <code>q_h @ k_hᵀ</code>.</p>
+    <div style="display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap">
+      <div><div class="colhead" style="margin-bottom:6px">A (3×4)</div><div class="grid-cells" id="mm-A"></div></div>
+      <div style="font-size:26px;padding-top:40px;color:var(--muted)">@</div>
+      <div><div class="colhead" style="margin-bottom:6px">B (4×3)</div><div class="grid-cells" id="mm-B"></div></div>
+      <div style="font-size:26px;padding-top:40px;color:var(--muted)">=</div>
+      <div><div class="colhead" style="margin-bottom:6px">C — click a cell!</div><div class="grid-cells" id="mm-C"></div></div>
+    </div>
+    <div id="matmul-formula" class="eq" style="margin-top:14px">click a result cell to see its recipe…</div>
+    <div style="margin-top:10px"><span class="btn" id="mm-play">▶ play all cells</span></div>
+  </div>
+</section>
+
+<!-- ============ 2 ATTENTION SLOW-MO ============ -->
+<section id="attention" class="reveal">
+  <h2><span class="no">2</span>Attention in slow motion</h2>
+  <p class="lede">Attention is one question asked by every token: <b>“which earlier tokens should I listen to, and how much?”</b>
+  Three roles per token — <b style="color:var(--cyan)">Q</b> = my question, <b style="color:var(--violet)">K</b> = my index card,
+  <b style="color:var(--amber)">V</b> = my actual content. The score <code>Q·K</code> measures how well a question matches an index card;
+  softmax turns scores into percentages; the output is a <b>weighted smoothie of V</b>. Click a token:</p>
+  <div class="panel">
+    <div id="tok-strip" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px"></div>
+    <div class="grid3">
+      <div>
+        <h3>① score = Q row · K column ÷ √4</h3>
+        <div id="att-scores" class="grid-cells"></div>
+        <p class="note">✕ = future token. A causal model (GPT-2) may only look backwards.</p>
+      </div>
+      <div>
+        <h3>② softmax → percentages</h3>
+        <div id="att-softmax"></div>
+        <p class="note">big score → big bar. All bars sum to 100%. <span class="warn">This step needs the whole row — remember that.</span></p>
+      </div>
+      <div>
+        <h3>③ smoothie: Σ weight · V row</h3>
+        <div id="att-v"></div>
+        <div style="margin-top:10px"><span class="note">output row =</span>
+          <div class="grid-cells" id="att-out" style="grid-template-columns:repeat(4,1fr);margin-top:5px"></div>
+        </div>
+      </div>
+    </div>
+    <p class="note" style="margin-bottom:0">Do the 8 tokens above → you get <b>8 rows of scores</b> → stacked together, that’s the
+    <b>N×N score matrix</b>. Your code builds the whole stack at once (line 45). Flash Attention builds it… one page at a time.</p>
+  </div>
+</section>
+
+<!-- ============ 3 THE PROBLEM ============ -->
+<section id="problem" class="reveal">
+  <h2><span class="no">3</span>The villain: the giant N×N matrix</h2>
+  <p class="lede">Your GPT-2 has 12 heads, so at 1024 tokens the “score matrices” are <b>12 tables of a million numbers each</b> —
+  per layer, ×12 layers. They don’t fit on the desk, so the textbook version shuttles them to the filing cabinet
+  <b>write → read → write → read</b>. Slide the sequence length and watch the monster grow (it grows as N² — double the tokens, <b>quadruple</b> the matrix):</p>
+  <div class="panel">
+    <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+      <span class="note">seq_len</span>
+      <input type="range" id="n-slider" min="128" max="1024" step="128" value="256" style="width:220px">
+      <span id="n-label" class="big-num" style="font-size:22px">256</span>
+      <span class="btn" id="mode-toggle">toggle: textbook / flash</span>
+    </div>
+    <div style="display:flex;gap:24px;flex-wrap:wrap;align-items:center">
+      <canvas id="big-canvas" width="260" height="260"></canvas>
+      <div style="flex:1;min-width:250px">
+        <div class="big-num" id="mb-num" style="color:var(--red)">—</div>
+        <div class="note" id="mb-sub">score matrix per layer, 12 heads, float32</div>
+        <div style="height:14px"></div>
+        <div class="big-num" id="trip-num" style="color:var(--amber);font-size:26px">—</div>
+        <div class="note" id="trip-sub"></div>
+      </div>
+    </div>
+    <p class="note" style="margin-bottom:0">Left: the current view. In <b>textbook</b> mode the whole matrix exists (and gets ferried to the cabinet 3–4×).
+    In <b>flash</b> mode only the amber tile exists, one at a time, and it never leaves the desk. Grey blocks = future tiles that are <b>never even computed</b>.</p>
+  </div>
+</section>
+
+<!-- ============ 4 THE TRICK ============ -->
+<section id="trick" class="reveal">
+  <h2><span class="no">4</span>The trick: softmax without the whole row</h2>
+  <p class="lede">Softmax seems to demand the full row: you need the row’s <b>max</b> (so <code>exp()</code> doesn’t overflow into
+  astronomically big numbers) and the row’s <b>sum</b> (the divisor). Flash’s insight — <b>keep running counters and fix them up as you go</b>.
+  Here’s one row, no tensors yet, just numbers. Step through:</p>
+  <div class="panel">
+    <div id="trick-cards" class="grid-cells" style="grid-template-columns:repeat(8,1fr)"></div>
+    <div id="trick-text" style="margin-top:12px;font-size:14.5px;min-height:44px"></div>
+    <div class="grid2" style="margin-top:16px">
+      <div>
+        <div style="margin-bottom:8px"><span class="tag max">m</span> running max = <b id="trick-m" style="font-family:var(--mono)">−∞</b>
+        &nbsp;&nbsp;<span class="tag sum">ℓ</span> running sum = <b id="trick-l" style="font-family:var(--mono)">0</b>
+        <span id="trick-fix" style="margin-left:10px"></span></div>
+        <div id="trick-unnorm"></div>
+        <p class="note" id="trick-unote">bars = un-normalized weights <code>e^(score − m)</code> accumulated so far (no dividing yet!)</p>
+      </div>
+      <div>
+        <div id="trick-compare"><span class="note">finish the steps to compare with the one-shot softmax…</span></div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+      <span class="btn" id="trick-step">step ▶</span>
+      <span class="btn" id="trick-reset">reset</span>
+      <span class="btn ghost" id="trick-shuffle">new numbers 🎲</span>
+      <span class="note" style="align-self:center" id="trick-progress"></span>
+    </div>
+    <p class="note">Whenever a bigger score shows up late, everything stored so far was “too optimistic” by a known factor —
+    multiply the piles by <code>e^(old max − new max)</code> and they’re honest again. You’ll see the badge when it happens.</p>
+  </div>
+</section>
+
+<!-- ============ 5 THE STEPPER ============ -->
+<section id="stepper" class="reveal">
+  <h2><span class="no">5</span>⚡ The whole algorithm, tile by tile</h2>
+  <p class="lede">Real tensors (8 tokens, <code>d_head=4</code>), the exact math from your <code>attention.py</code>,
+  executed as Flash Attention — paused at every micro-step. The three notepads per query row:
+  <span class="tag max">m max</span><span class="tag sum">ℓ sum</span><span class="tag pile">o partial output</span>.
+  Keys: <kbd>←</kbd> <kbd>→</kbd> to step.</p>
+
+  <div class="panel">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+      <span class="note">block size</span>
+      <select id="st-B"><option value="2">2</option><option value="4" selected>4</option><option value="8">8 (no tiling!)</option></select>
+      <span class="note">seed</span><input class="num-in" id="st-seed" type="number" value="42" style="width:70px">
+      <span class="btn" id="st-reseed">🎲</span>
+      <span class="btn" id="st-back">◀</span>
+      <span class="btn primary" id="st-auto">▶ auto</span>
+      <span class="btn" id="st-fwd">▶</span>
+      <span class="btn ghost" id="st-restart">⟲ restart</span>
+      <span class="note">speed</span><input type="range" id="st-speed" min="120" max="1600" step="20" value="650" style="width:110px">
+    </div>
+    <div class="progress"><div id="st-prog" style="width:0%"></div></div>
+    <div class="note" id="st-pos" style="margin:2px 0 8px;min-height:16px"></div>
+
+    <div id="stepper-wrap">
+      <div>
+        <div class="colhead" style="margin-bottom:4px">Q blocks (querying)</div>
+        <div id="st-qbands"></div>
+        <div class="colhead" style="margin:10px 0 4px">tile on the desk</div>
+        <div class="grid-cells" id="st-tile"></div>
+        <div class="legend"><span id="st-mode-lab"></span></div>
+      </div>
+      <div>
+        <table id="notepad">
+          <thead><tr><th>token</th><th>m (max)</th><th>ℓ (sum)</th><th>o (partial output)</th><th>fix-up</th><th>out ✓</th></tr></thead>
+          <tbody id="st-rows"></tbody>
+        </table>
+        <p class="note">o bars are scaled per view; the number is the value. Green row = finalized (<code>o ÷ ℓ</code>).</p>
+      </div>
+      <div>
+        <div class="colhead" style="margin-bottom:4px">K / V blocks (scanned)</div>
+        <div id="st-kbands"></div>
+        <div class="panel" style="margin:12px 0 0;padding:12px">
+          <div id="step-text"><span class="note">press ▶…</span></div>
+        </div>
+        <div id="st-compare" style="margin-top:12px"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 6 WHY IT WINS ============ -->
+<section id="why" class="reveal">
+  <h2><span class="no">6</span>Why it wins (and when it doesn’t)</h2>
+  <div class="grid2">
+    <div class="panel">
+      <h3>Data hauled per layer, 12 heads, d_head=64 <span class="note">(approx, float32)</span></h3>
+      <div style="display:flex;gap:12px;align-items:center;margin:8px 0">
+        <span class="note">seq_len</span>
+        <input type="range" id="w-slider" min="128" max="1024" step="128" value="1024" style="width:200px">
+        <span class="note">block 128</span>
+      </div>
+      <div id="w-bars"></div>
+      <p class="note">textbook hauls <b>∝ N²</b> — the matrix itself, several times.
+      flash hauls Q once + K/V once per Q-block — <b>∝ N²·D/B</b>, smaller whenever the tile B is bigger than the width D… and never stores the matrix.
+      At 1024 tokens the giant matrix is the difference between “fits fine” and “makes your GPU crawl”.</p>
+    </div>
+    <div class="panel">
+      <h3>The free lunch: skip the future</h3>
+      <div id="skip-grid" class="grid-cells" style="gap:4px;max-width:300px"></div>
+      <p class="note">Causal GPT-2 needs only the lower triangle. A tile that’s <b>fully above the diagonal</b> (grey)
+      is never loaded, never multiplied, never exp’d — about <b>half</b> the work just… not done.
+      Your <code>np.where(mask, …, -1e10)</code> still <i>computes</i> those scores and throws them away.</p>
+      <div style="height:10px"></div>
+      <h3>When it doesn’t win</h3>
+      <p class="note">Your GPT-2 demo, 256–1024 tokens, numpy on CPU: the matrices are single-digit MB, everything fits in cache,
+      and the tiling overhead can make flash <i>slower</i>. The paper’s ~<b>3× end-to-end speedup on GPT-2 at seq. length 1K</b> was measured on a GPU
+      where the desk↔cabinet gap is brutal. Learn it, don’t deploy it —
+      unless as a numpy toy to prove correctness, which is exactly what the stepper above is.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 7 CHEAT SHEET ============ -->
+<section id="cheat" class="reveal">
+  <h2><span class="no">7</span>Cheat sheet — and where each piece lives in your code</h2>
+  <div class="grid2">
+    <div class="panel">
+      <h3>The 6 things to remember</h3>
+      <ol style="line-height:2;margin:0;padding-left:22px">
+        <li>Same math as textbook attention. <b>Reordered</b>, not approximate.</li>
+        <li>Villain = the N×N score matrix; trips to slow memory, not multiplications, are the cost.</li>
+        <li>Per query row, three notepads: <b>m</b> (running max), <b>ℓ</b> (running Σ of exps), <b>o</b> (running Σ of exp·V).</li>
+        <li>Max grows mid-tile? Shrink both piles by <code>e^(old−new)</code> — always together.</li>
+        <li>Divide <code>o ÷ ℓ</code> exactly <b>once</b>, when the row’s sweep is done.</li>
+        <li>Fully-future tiles are skipped entirely (causal bonus ≈ 2×).</li>
+      </ol>
+    </div>
+    <div class="panel">
+      <h3>Your <code>attention.py</code> lines 45–53</h3>
+      <table class="map"><tbody>
+        <tr><td>line 45</td><td><code>scores = q_h @ k_hᵀ / √d</code> — the giant matrix; flash computes this <b>one tile at a time</b></td></tr>
+        <tr><td>line 47</td><td><code>np.where(mask, …, −1e10)</code> — flash <b>skips</b> whole future tiles instead of writing −1e10</td></tr>
+        <tr><td>line 49</td><td><code>np.exp(masked − max)</code> — already the stability trick! flash makes the max <b>incremental</b> (m)</td></tr>
+        <tr><td>line 51</td><td><code>e / e.sum(…)</code> — flash keeps the sum as ℓ and postpones this division to the end</td></tr>
+        <tr><td>line 53</td><td><code>out @ v_h</code> — flash does <b>this first</b> (into o), then divides. Swapping is legal: dividing a row by one number commutes with adding</td></tr>
+      </tbody></table>
+      <p class="note">Exercise when your engine passes: re-implement lines 45–53 as the stepper’s loop in numpy,
+      assert <code>np.allclose</code> against the current output. Matching digits = the “aha”.</p>
+    </div>
+  </div>
+</section>
+
+<footer>built for the <b>inference-engine-from-scratch</b> journey · all math computed live in your browser (math.js, unit-tested to match the textbook to 1e-15)<br>
+<span class="note">sources: <a href="https://arxiv.org/abs/2205.14135" style="color:var(--cyan)">FlashAttention — Dao et al., 2022</a> (exact IO-aware attention, tiling, HBM analysis) ·
+<a href="https://arxiv.org/abs/1805.02867" style="color:var(--cyan)">Online normalizer calculation for softmax — Milakov &amp; Gimelshein, 2018</a> (running max/sum)</span></footer>
+</main>
+
+<script src="math.js"></script>
+<script>
+"use strict";
+/* ---------- shared helpers ---------- */
+const $=s=>document.querySelector(s);
+const el=(t,c,html)=>{const n=document.createElement(t);if(c)n.className=c;if(html!==undefined)n.innerHTML=html;return n;};
+const fmt=x=>{if(x===-Infinity||x===undefined)return"−∞";if(!isFinite(x))return"∞";const a=Math.abs(x);
+  if(a<5e-3)return"0";return a>=100?x.toFixed(0):a>=10?x.toFixed(1):x.toFixed(2);};
+function heat(v,lo,hi){ // -4..4-ish score -> blue..orange
+  const t=Math.max(0,Math.min(1,(v-lo)/(hi-lo)));
+  return `hsl(${220-205*t}, ${60+25*t}%, ${16+30*t}%)`;}
+function makeGrid(parent,rows,cols){parent.innerHTML="";parent.style.display="grid";parent.style.gap="5px";
+  parent.style.gridTemplateColumns=`repeat(${cols},minmax(0,1fr))`;
+  const cells=[];for(let i=0;i<rows;i++){const r=[];for(let j=0;j<cols;j++){const c=el("div","cell","·");parent.appendChild(c);r.push(c);}cells.push(r);}
+  return{cells,set(i,j,o={}){const c=cells[i][j];if(o.text!==undefined)c.textContent=o.text;
+    c.style.background=o.bg||"";c.style.color=o.color||"";c.style.opacity=o.opacity!==undefined?o.opacity:"";
+    c.className="cell"+(o.cls?" "+o.cls:"");}};}
+function barRow(label,val,max,color){ // horizontal bar with label + value
+  const w=Math.round(Math.abs(val)/Math.max(max,1e-9)*100);
+  return`<div style="display:flex;gap:8px;align-items:center;margin:3px 0;font-family:var(--mono);font-size:12.5px">
+   <span style="width:52px;color:var(--muted)">${label}</span>
+   <div class="bar-out"><div class="bar-in" style="width:${Math.min(w,100)}%;background:${color}"></div></div>
+   <span style="width:52px;text-align:right">${fmt(val)}</span></div>`;}
+
+const TOKENS=["The","cat","sat","on","the","warm","mat","today"];
+const N=8, D=4;
+
+/* ---------- §1 anatomy ---------- */
+(function(){
+  const Q=FA.randMat(N,4,42);
+  const g=makeGrid($("#anatomy"),N,4);
+  for(let i=0;i<N;i++)for(let j=0;j<4;j++)
+    g.set(i,j,{text:fmt(Q[i][j]),bg:heat(Q[i][j],-1.8,1.8),color:"#dbeafe"});
+})();
+
+/* ---------- §1 dot product player ---------- */
+(function(){
+  const rnd=()=>FA.randMat(1,5,Math.random()*1e6|0,4)[0].map(v=>Math.round(v));
+  let a=FA.randMat(1,5,1,4)[0].map(v=>Math.round(v)),b=FA.randMat(1,5,2,4)[0].map(v=>Math.round(v));
+  function draw(){
+    const p=$("#dot-play");p.innerHTML="";
+    const row=v=>v.map(x=>`<span class="term">${x}</span>`).join(" ");
+    p.innerHTML=`<div style="margin-bottom:6px"><span class="note">a = </span>${row(a)}</div>
+      <div style="margin-bottom:6px"><span class="note">b = </span>${row(b)}</div>
+      <div class="eq">${a.map((x,i)=>`${x}·${b[i]}`).join(" + ")} = <b style="color:var(--green)">${a.reduce((s,x,i)=>s+x*b[i],0)}</b></div>`;
+    const btn=el("span","btn","mash two 🔨");btn.onclick=()=>{a=rnd();b=rnd();draw();};
+    p.appendChild(btn);
+  }
+  draw();
+})();
+
+/* ---------- §1 matrix multiply player ---------- */
+(function(){
+  const R=3,C=3,In=4;let A,B,M;
+  function regen(){A=[];B=[];M=[];let r=FA.mulberry32(1234);
+    const ri=()=>Math.floor(r()*4);
+    for(let i=0;i<R;i++){A.push(Array.from({length:In},ri));M.push(Array(C).fill(null));}
+    for(let i=0;i<In;i++)B.push(Array.from({length:C},ri));
+    const ga=makeGrid($("#mm-A"),R,In),gb=makeGrid($("#mm-B"),In,C),gc=makeGrid($("#mm-C"),R,C);
+    for(let i=0;i<R;i++)for(let j=0;j<In;j++)ga.set(i,j,{text:A[i][j]});
+    for(let i=0;i<In;i++)for(let j=0;j<C;j++)gb.set(i,j,{text:B[i][j]});
+    window.__mm={ga,gb,gc};
+    $("#matmul-formula").textContent="click a result cell to see its recipe…";
+  }
+  function show(i,j){
+    const{ga,gb,gc}=window.__mm;
+    for(let a=0;a<R;a++)for(let b=0;b<In;b++)ga.cells[a][b].classList.toggle("hl",a===i);
+    for(let a=0;a<In;a++)for(let b=0;b<C;b++)gb.cells[a][b].classList.toggle("hlv",b===j);
+    for(let a=0;a<R;a++)for(let b=0;b<C;b++)gc.cells[a][b].classList.toggle("ok",a===i&&b===j);
+    const terms=[];let sum=0;for(let k=0;k<In;k++){terms.push(`${A[i][k]}×${B[k][j]}`);sum+=A[i][k]*B[k][j];}
+    M[i][j]=sum;gc.set(i,j,{text:String(sum),bg:"rgba(52,211,153,.15)",cls:"ok"});
+    $("#matmul-formula").innerHTML=`<span style="color:var(--green)">C[${i}][${j}]</span> = row ${i} of A · column ${j} of B = ${terms.map(t=>`<span class="term">${t}</span>`).join(" + ")} = <b>${sum}</b>`;
+  }
+  regen();
+  const{gc}=window.__mm;
+  gc.cells.forEach((row,i)=>row.forEach((c,j)=>{c.style.cursor="pointer";c.onclick=()=>show(i,j);}));
+  let playT=null;
+  $("#mm-play").onclick=()=>{if(playT){clearInterval(playT);playT=null;return;}
+    let k=0;playT=setInterval(()=>{show(Math.floor(k/C)%R,k%C);k++;if(k>=R*C){clearInterval(playT);playT=null;}},700);};
+})();
+
+/* ---------- §2 attention slow-mo ---------- */
+(function(){
+  const Q=FA.randMat(N,D,42),K=FA.randMat(N,D,7),V=FA.randMat(N,D,99);
+  const S=FA.scores(Q,K);
+  const strip=$("#tok-strip");
+  let sel=5;
+  const sg=makeGrid($("#att-scores"),1,N);
+  function draw(){
+    strip.innerHTML="";
+    TOKENS.forEach((t,i)=>{const c=el("span","chip"+(i===sel?" on":""),`t${i} · ${t}`);c.onclick=()=>{sel=i;draw();};strip.appendChild(c);});
+    // scores
+    const g=makeGrid($("#att-scores"),1,N);
+    for(let j=0;j<N;j++){const m=j>sel;g.set(0,j,{text:m?"✕":fmt(S[sel][j]),bg:m?"":heat(S[sel][j],-4,4),color:"#e6edf7",cls:m?"x":""});}
+    // softmax
+    const masked=S[sel].map((v,j)=>j<=sel?v:-1e9);
+    const P=FA.softmaxRow(masked);
+    const mx=Math.max(...P);
+    $("#att-softmax").innerHTML=P.map((p,j)=>j>sel
+      ?`<div style="display:flex;gap:8px;align-items:center;margin:3px 0;font-family:var(--mono);font-size:12.5px"><span style="width:52px;color:var(--muted)">t${j}✕</span><div class="bar-out"><div class="bar-in" style="width:0%"></div></div><span style="width:52px;text-align:right;color:var(--red)">✕</span></div>`
+      :barRow("t"+j,p,1,"linear-gradient(90deg,#0ea5e9,#8b5cf6)")).join("");
+    // V grid tinted + output
+    const gv=makeGrid($("#att-v"),N,D);
+    const out=Array(D).fill(0);
+    for(let j=0;j<N;j++)for(let c=0;c<D;c++){gv.set(j,c,{text:fmt(V[j][c]),bg:`hsla(190,80%,50%,${Math.min(P[j],1)*.85})`,color:"#e6edf7"});}
+    for(let j=0;j<=sel;j++)for(let c=0;c<D;c++)out[c]+=P[j]*V[j][c];
+    const go=makeGrid($("#att-out"),1,D);
+    out.forEach((v,c)=>go.set(0,c,{text:fmt(v),bg:"rgba(52,211,153,.18)"}));
+  }
+  draw();
+})();
+
+/* ---------- §3 the big matrix ---------- */
+(function(){
+  const cv=$("#big-canvas"),ctx=cv.getContext("2d");
+  const heads=12,Dh=64;let mode="textbook",tileT=0,tileN=8,rng=FA.mulberry32(5);
+  const noise=Array.from({length:260*260},()=>rng());
+  function stats(Nn){
+    const cells=Nn*Nn*heads,bytes=cells*4;
+    $("#mb-num").textContent=(bytes/1e6).toFixed(0)+" MB";
+    $("#n-label").textContent=Nn;
+    const tb=(4*Nn*Nn*4*heads)/1e6, fl=((Nn/128)*2*Nn*Dh*4*heads)/1e6;
+    $("#trip-num").textContent=mode==="textbook"?tb.toFixed(0)+" MB hauled":"~"+fl.toFixed(1)+" MB hauled";
+    $("#trip-sub").textContent=mode==="textbook"
+      ?"write scores → read for softmax → write probs → read for @V  (×"+heads+" heads)"
+      :"Q once + K,V once per Q-block (B=128) — the matrix itself never exists";
+  }
+  function draw(){
+    const Nn=+$("#n-slider").value;stats(Nn);
+    const S=260;ctx.clearRect(0,0,S,S);
+    if(mode==="textbook"){
+      const bs=Math.max(1,Math.floor(S/Nn*4)); // pixel block size for perf
+      for(let y=0;y<S;y+=2)for(let x=0;x<S;x+=2){
+        const fx=x/S*Nn,fy=y/S*Nn;
+        if(fy<fx){const n=noise[(y*260+x)&65535];ctx.fillStyle=`hsl(${220-200*n},75%,${12+42*n}%)`;ctx.fillRect(x,y,2,2);}
+      }
+      ctx.fillStyle="rgba(251,191,36,.9)";ctx.font="12px monospace";
+      ctx.fillText("the whole N×N lives in RAM",8,16);
+    }else{
+      const g=tileN,cell=S/g;
+      for(let i=0;i<g;i++)for(let j=0;j<g;j++){
+        if(j>i){ctx.fillStyle="#0b1120";ctx.fillRect(j*cell,i*cell,cell-1,cell-1);continue;}
+        const n=noise[((i*37+j)*101)&65535];
+        ctx.fillStyle=`hsl(${220-200*n},70%,${10+30*n}%)`;ctx.fillRect(j*cell,i*cell,cell-1,cell-1);
+      }
+      // row-major sweep: Q block (row) fixed while K/V columns sweep — same order as the algorithm
+      const ti=(tileT/g)|0,tj=tileT%g;
+      if(ti<g&&tj<=ti){ctx.fillStyle="rgba(251,191,36,.9)";ctx.fillRect(tj*cell,ti*cell,cell-1,cell-1);
+        ctx.fillStyle="#000";ctx.font="11px monospace";ctx.fillText("tile",tj*cell+6,ti*cell+16);}
+      tileT=(tileT+1)%(g*g);
+    }
+  }
+  $("#n-slider").oninput=draw;
+  $("#mode-toggle").onclick=()=>{mode=mode==="textbook"?"flash":"textbook";draw();};
+  setInterval(()=>{if(mode==="flash")draw();},450);
+  draw();
+})();
+
+/* ---------- §4 online softmax trick ---------- */
+(function(){
+  const B=3;let scores,steps,k,finished;
+  function build(){
+    steps=[];const s=scores;
+    let m={v:-Infinity},l={v:0},w=s.map(()=>0);
+    const snap=x=>steps.push(Object.assign({m:m.v,l:l.v,w:w.slice()},x));
+    snap({t:"empty notepads: m = −∞, ℓ = 0.",tile:-1,kind:"intro"});
+    for(let j0=0;j0<s.length;j0+=B){
+      const jEnd=Math.min(j0+B,s.length)-1;
+      snap({t:`bring in scores ${j0}–${jEnd} (a “tile” of the row).`,tile:j0/B,kind:"tile"});
+      const mx=Math.max(...s.slice(j0,jEnd+1));
+      if(m.v===-Infinity){
+        m.v=mx;
+        snap({t:`first tile — nothing stored yet, so just adopt its max, m = ${fmt(mx)}. No fix-up needed.`,tile:j0/B,kind:"max"});
+      }else if(mx>m.v){
+        const old=m.v,f=Math.exp(old-mx);
+        l.v*=f;w=w.map(x=>x*f);m.v=mx;
+        snap({t:`a LATER tile holds a bigger score: ${fmt(old)} → ${fmt(mx)}. Everything stored so far was e^(x−old max); against the new max it's all exactly e^(old−new) too big — so BOTH piles shrink by that factor (badge).`,tile:j0/B,f:f,kind:"rescale"});
+      }else{
+        snap({t:`biggest score here (${fmt(mx)}) ≤ current max ${fmt(m.v)} — nothing to shrink.`,tile:j0/B,f:1,kind:"max"});
+      }
+      const add=s.slice(j0,jEnd+1).map(x=>Math.exp(x-m.v));
+      add.forEach((x,ix)=>{l.v+=x;w[j0+ix]=x;});
+      snap({t:`add this tile's weights e^(score − m) = ${add.map(fmt).join(", ")} into ℓ, and the matching weight·content pairs into o. Still no dividing!`,tile:j0/B,added:true,kind:"sum"});
+    }
+    snap({t:`row done → divide every stored weight by ℓ ONE time. Watch the left list snap to the same numbers as the one-shot list on the right — identical.`,done:true,kind:"done"});
+    k=0;finished=false;
+  }
+  function render(){
+    const st=steps[k];
+    const gc=$("#trick-cards");gc.innerHTML="";
+    scores.forEach((v,i)=>{const c=el("div","card-score"+(st.tile>=0&&i>=st.tile*B&&i<(st.tile+1)*B&&!st.done?" in-tile":""),fmt(v));
+      const wv=st.w[i]/(st.l||1);const b=el("span","w");b.style.width=(st.done?Math.max(wv*100,1):Math.max(st.w[i]/Math.max(...st.w,1e-9)*80,2))+"%";
+      b.style.background=st.done?"var(--green)":"var(--violet)";c.appendChild(b);gc.appendChild(c);});
+    gc.style.gridTemplateColumns=`repeat(${scores.length},1fr)`;
+    $("#trick-m").textContent=fmt(st.m);$("#trick-l").textContent=fmt(st.l);
+    $("#trick-fix").innerHTML=(st.f!==undefined&&st.f<1)?`<span class="badge">shrink ×${fmt(st.f)}</span>`:"";
+    const disp=st.done?st.w.map(x=>x/st.l):st.w;
+    $("#trick-unnorm").innerHTML=disp.map((x,i)=>barRow("t"+i,x,Math.max(...disp,1e-9),st.done?"var(--green)":"var(--violet)")).join("");
+    $("#trick-unote").textContent=st.done
+      ?`final step: every stored weight divided by the one number ℓ = ${fmt(st.l)} — now the left list is row-for-row identical to the green one-shot list on the right`
+      :"bars = un-normalized weights e^(score − m) accumulated so far (no dividing yet!)";
+    $("#trick-progress").textContent=`step ${k+1}/${steps.length}`;
+    const KT={intro:"ready",tile:"load",max:"max",rescale:"rescale",sum:"sum",done:"done"};
+    $("#trick-text").innerHTML=`<span class="tag ${KT[st.kind]||""}">${(st.kind||"").toUpperCase()}</span> ${st.t}`;
+    const cmp=$("#trick-compare");
+    if(st.done){
+      const ref=FA.softmaxRow(scores);
+      const same=ref.every((r,i)=>Math.abs(r-st.w[i]/st.l)<1e-12);
+      cmp.innerHTML=`<h3 style="font-size:14px">one-shot softmax ${same?'<span class="ok-mark">✓ identical (1e-12)</span>':'<span style="color:var(--red)">✗ mismatch</span>'}</h3>`+
+        ref.map((r,i)=>barRow("t"+i,r,Math.max(...ref),"var(--green)")).join("");
+    }else cmp.innerHTML='<span class="note">finish the steps to compare with the one-shot softmax…</span>';
+  }
+  function reset(seed){
+    scores=FA.randMat(1,8,seed,3)[0].map(v=>Math.round(v*10)/10);
+    // the demo must always show the marquee event: if tile 1 already holds the global max,
+    // force a late score above it so the shrink step actually happens
+    if(Math.max(...scores.slice(0,B))>=Math.max(...scores.slice(B))){
+      scores[scores.length-1]=Math.max(...scores)+0.6;
+    }
+    build();render();
+  }
+  $("#trick-step").onclick=()=>{if(k<steps.length-1)k++;render();};
+  $("#trick-reset").onclick=()=>{k=0;build();render();};
+  $("#trick-shuffle").onclick=()=>reset(Math.random()*1e6|0);
+  reset(42);
+})();
+
+/* ---------- §5 THE FLASH STEPPER ---------- */
+(function(){
+  let Q,K,V,prog,steps,ref,k=0,timer=null,view="scores";
+  function regen(seed){
+    Q=FA.randMat(N,D,seed);K=FA.randMat(N,D,seed+1000);V=FA.randMat(N,D,seed+2000);
+    prog=FA.compileSteps(Q,K,V,+$("#st-B").value);
+    steps=prog.steps;ref=prog.ref;k=0;view="scores";stopAuto();render();
+  }
+  function bands(){
+    const B=+$("#st-B").value,qb=$("#st-qbands"),kb=$("#st-kbands");
+    qb.innerHTML="";kb.innerHTML="";
+    for(let i=0;i<N;i+=B){const e=el("div","band",`Q ${i}–${Math.min(i+B,N)-1}`);e.id=`qb-${i}`;qb.appendChild(e);}
+    for(let j=0;j<N;j+=B){const e=el("div","band",`K,V ${j}–${Math.min(j+B,N)-1}`);e.id=`kb-${j}`;kb.appendChild(e);}
+  }
+  const TAGS={intro:"ready",outer:"load",tile:"compute",max:"max",rescale:"rescale",sum:"sum",out:"pile",finalize:"finalize",skip:"skip",done:"done"};
+  function render(){
+    const st=steps[k];const B=+$("#st-B").value;
+    $("#st-prog").style.width=((k+1)/steps.length*100)+"%";
+    // bands
+    document.querySelectorAll("#st-qbands .band,#st-kbands .band").forEach(b=>b.classList.remove("active","active-k","done"));
+    if(st.qRows)document.getElementById("qb-"+st.qRows[0])?.classList.add("active");
+    if(st.kRows)document.getElementById("kb-"+st.kRows[0])?.classList.add("active-k");
+    for(let i=0;i<N;i+=B)if(st.out[i])document.getElementById("qb-"+i)?.classList.add("done");
+    // position line
+    const nb=Math.ceil(N/B);let pos="";
+    if(st.kind!=="intro"&&st.kind!=="done"&&st.i0!==undefined){
+      pos=`Q block ${(st.i0/B|0)+1}/${nb}`;
+      if(st.j0!==undefined)pos+=`&nbsp; · &nbsp;K/V block ${(st.j0/B|0)+1}/${nb}`;
+    }
+    $("#st-pos").innerHTML=pos;
+    // tile grid, with token axes (rows = Q tokens, cols = K tokens)
+    const tg=$("#st-tile");
+    if(st.tile){
+      const rows=st.tile.length,cols=st.tile[0].length;
+      const canW=!!st.weights;
+      const showW=canW&&view==="weights";
+      const g=makeGrid(tg,rows+1,cols+1);
+      tg.style.gridTemplateColumns=`26px repeat(${cols},minmax(0,1fr))`;
+      g.set(0,0,{text:"Q\\K",cls:"tlab"});
+      for(let c=0;c<cols;c++)g.set(0,c+1,{text:"t"+(st.kRows[0]+c),cls:"tlab kh"});
+      for(let r=0;r<rows;r++)g.set(r+1,0,{text:"t"+(st.qRows[0]+r),cls:"tlab qh"});
+      st.tile.forEach((r,i)=>r.forEach((c,j)=>{
+        if(c.masked){g.set(i+1,j+1,{text:"✕",cls:"x"});return;}
+        if(showW){const w=st.weights[i][j];g.set(i+1,j+1,{text:fmt(w),bg:`hsla(190,85%,50%,${Math.min(w,1)*.9})`,color:"#e6edf7"});}
+        else g.set(i+1,j+1,{text:fmt(c.v),bg:heat(c.v,-4,4),color:"#e6edf7"});
+      }));
+      $("#st-mode-lab").innerHTML=showW
+        ?"<i style=\"background:var(--cyan)\"></i>e^(score − m) — the un-normalized weights (click to flip back)"
+        :canW?"<i style=\"background:var(--cyan)\"></i>scores Q·Kᵀ÷2 — click tile to see weights"
+        :"<i style=\"background:var(--cyan)\"></i>scores Q·Kᵀ÷2";
+      tg.style.cursor=canW?"pointer":"default";
+      tg.onclick=canW?()=>{view=view==="scores"?"weights":"scores";render();}:null;
+    }else{tg.innerHTML=`<span class="note">no tile on the desk right now</span>`;tg.style.gridTemplateColumns="1fr";tg.style.cursor="default";tg.onclick=null;}
+    // notepad
+    const tb=$("#st-rows");tb.innerHTML="";
+    const maxO=Math.max(1e-9,...st.o.flat().map(Math.abs));
+    for(let i=0;i<N;i++){
+      const tr=el("tr");const inQ=st.qRows&&i>=st.qRows[0]&&i<=st.qRows[1];
+      if(inQ)tr.className="qrow";if(st.out[i])tr.className="fin";
+      const oCells=st.o[i].map(v=>{const w=Math.round(Math.abs(v)/maxO*44);
+        return`<span class="obar${v<0?" neg":""}" style="width:${Math.max(w,2)}px"></span><span style="margin-right:6px">${fmt(v)}</span>`;}).join("");
+      let fix="";
+      if((st.kind==="max"||st.kind==="rescale")&&st.qRows&&i>=st.qRows[0]&&i<=st.qRows[1]&&st.factor&&st.factor[i]!==1&&st.factor[i]!==0)
+        fix=`<span class="badge">×${fmt(st.factor[i])}</span>`;
+      const mCell=(st.kind==="max"&&st.newM&&st.newM[i]!==st.m[i])
+        ?`<span style="white-space:nowrap">${fmt(st.m[i])} <span style="color:var(--amber)">→ ${fmt(st.newM[i])}</span></span>`:fmt(st.m[i]);
+      tr.innerHTML=`<td style="color:var(--muted)">t${i} ${TOKENS[i]}</td>
+        <td>${mCell}</td><td style="color:var(--violet)">${fmt(st.l[i])}</td>
+        <td>${oCells}</td><td>${fix}</td>
+        <td>${st.out[i]?st.out[i].map(v=>`<span style="color:var(--green);margin-right:5px">${fmt(v)}</span>`).join(""):'<span style="color:#334">—</span>'}</td>`;
+      tb.appendChild(tr);
+    }
+    // step text
+    $("#step-text").innerHTML=`<div style="margin-bottom:4px"><span class="tag ${TAGS[st.kind]||""}">${TAGS[st.kind]||st.kind}</span>
+      <span class="note">step ${k+1}/${steps.length}</span></div>${st.text}`;
+    // compare panel — appears as soon as every output row exists, and stays
+    $("#st-compare").innerHTML=st.out.every(Boolean)?compareHTML(st.out):"";
+  }
+  function compareHTML(cur){
+    let md=0;
+    for(let i=0;i<N;i++)for(let c=0;c<D;c++)md=Math.max(md,Math.abs(cur[i][c]-ref.out[i][c]));
+    return`<div class="panel" style="margin:0;padding:12px"><h3 style="font-size:14px">⚖️ flash vs textbook</h3>
+      <p class="note" style="margin:0">max |difference| over all ${N}×${D} outputs: <b style="font-family:var(--mono)">${md.toExponential(1)}</b>
+      ${md<1e-9?'<span class="ok-mark"> ✓ exact (to machine precision)</span>':'<span style="color:var(--red)"> ✗</span>'}<br>
+      Same numbers as your line 45–53, but the N×N matrix never existed.</p></div>`;
+  }
+  function step(d){k=Math.max(0,Math.min(steps.length-1,k+d));render();if(k>=steps.length-1)stopAuto();}
+  function stopAuto(){if(timer){clearInterval(timer);timer=null;$("#st-auto").innerHTML="▶ auto";}}
+  $("#st-fwd").onclick=()=>{stopAuto();step(1);};
+  $("#st-back").onclick=()=>{stopAuto();step(-1);};
+  $("#st-restart").onclick=()=>{stopAuto();k=0;render();};
+  $("#st-auto").onclick=()=>{if(timer){stopAuto();return;}
+    $("#st-auto").innerHTML="⏸ pause";
+    timer=setInterval(()=>{if(k>=steps.length-1){stopAuto();return;}step(1);},+$("#st-speed").value);};
+  $("#st-B").onchange=()=>{bands();regen(+$("#st-seed").value);};
+  $("#st-reseed").onclick=()=>{const s=Math.random()*1e6|0;$("#st-seed").value=s;regen(s);};
+  $("#st-seed").onchange=()=>regen(+$("#st-seed").value);
+  document.addEventListener("keydown",e=>{
+    if(["INPUT","SELECT","TEXTAREA"].includes(document.activeElement.tagName))return;
+    const r=document.getElementById("stepper").getBoundingClientRect();
+    if(r.top<innerHeight&&r.bottom>0){
+      if(e.key==="ArrowRight"){stopAuto();step(1);e.preventDefault();}
+      if(e.key==="ArrowLeft"){stopAuto();step(-1);e.preventDefault();}
+    }});
+  bands();regen(42);
+})();
+
+/* ---------- §6 why it wins ---------- */
+(function(){
+  function bars(){
+    const Nn=+$("#w-slider").value,heads=12,Dh=64,B=128;
+    const tb=4*Nn*Nn*4*heads/1e6, fl=((Nn/B)*2*Nn*Dh*4 + 2*Nn*Dh*4)*heads/1e6;
+    const mx=Math.max(tb,fl);
+    $("#w-bars").innerHTML=
+      barRow("textbook",tb,mx,"linear-gradient(90deg,#f87171,#fb923c)")+
+      barRow("flash",fl,mx,"linear-gradient(90deg,#34d399,#0ea5e9)")+
+      `<p class="note">ratio ≈ <b>${(tb/Math.max(fl,.01)).toFixed(1)}×</b> less data hauled — and flash’s peak memory is <b>one tile</b>, not the matrix.</p>`;
+  }
+  $("#w-slider").oninput=bars;bars();
+  // causal skip grid (8x8 blocks)
+  const G=8,g=makeGrid($("#skip-grid"),G,G);
+  for(let i=0;i<G;i++)for(let j=0;j<G;j++){
+    const skip=j>i;
+    g.set(i,j,{text:skip?"⊘":"▪",bg:skip?"#0b1120":"rgba(56,189,248,.18)",color:skip?"#334155":"var(--cyan)"});
+  }
+  $("#skip-grid").style.gridTemplateColumns=`repeat(${G},1fr)`;
+})();
+</script>
+</body>
+</html>
