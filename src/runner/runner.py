@@ -10,7 +10,7 @@ if __name__ == "__main__":
 
     header_size, header, raw = load_safetensors(FILE_PATH)
     tensor_map = extract_tensor_bytes(header, raw)
-    gpt_model = GPTModel(header, tensor_map, use_flash_attention=False)
+    gpt_model = GPTModel(header, tensor_map, use_flash_attention=True)
     tokenizer = tiktoken.get_encoding("gpt2")
 
     while True:
